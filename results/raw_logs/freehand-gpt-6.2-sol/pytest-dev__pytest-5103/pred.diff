@@ -1,0 +1,307 @@
+diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py
+index 2903b899..0b3547b2 100755
+--- a/src/_pytest/assertion/rewrite.py
++++ b/src/_pytest/assertion/rewrite.py
+@@ -536,6 +536,9 @@ def _format_boolop(explanations, is_or):
+ 
+ def _call_reprcompare(ops, results, expls, each_obj):
+     for i, res, expl in zip(range(len(ops)), results, expls):
++        # The last comparison is shown regardless of its truth value.
++        if i == len(ops) - 1:
++            break
+         try:
+             done = not res
+         except Exception:
+@@ -549,6 +552,42 @@ def _call_reprcompare(ops, results, expls, each_obj):
+     return expl
+ 
+ 
++_QUANTIFIERS = {"all": all, "any": any}
++
++
++def _is_builtin_quantifier(name, func):
++    return func is _QUANTIFIERS[name]
++
++
++def _call_quantifier(func, items):
++    # Let the builtin decide how far to iterate. In particular, don't
++    # truth-test the predicate results a second time to find a failing item.
++    __tracebackhide__ = True
++    last = [None]
++
++    def values():
++        __tracebackhide__ = True
++        for index, (value, snapshot, bindings) in enumerate(items):
++            last[0] = (index, snapshot, bindings)
++            yield value
++
++    result = func(values())
++    return result, last[0]
++
++
++def _format_quantifier(name, last, explain, targets):
++    if last is None:
++        return "{}([])".format(name)
++    index, snapshot, bindings = last
++    bindings = u", ".join(
++        u"{} = {}".format(target, _saferepr(value))
++        for target, value in zip(targets, bindings)
++    )
++    return u"{}(...)\n{{last item checked (index {}{}): {}\n}}".format(
++        name, index, u", " + bindings if bindings else "", explain(snapshot)
++    )
++
++
+ unary_map = {ast.Not: "not %s", ast.Invert: "~%s", ast.USub: "-%s", ast.UAdd: "+%s"}
+ 
+ binop_map = {
+@@ -906,14 +945,16 @@ warn_explicit(
+         return ast.If(val_is_none, send_warning, [])
+ 
+     def visit_Name(self, name):
++        return name, self.explanation_param(self._explain_name(name.id, name))
++
++    def _explain_name(self, name, value):
+         # Display the repr of the name if it's a local variable or
+         # _should_repr_global_name() thinks it's acceptable.
+         locs = ast_Call(self.builtin("locals"), [], [])
+-        inlocs = ast.Compare(ast.Str(name.id), [ast.In()], [locs])
+-        dorepr = self.helper("_should_repr_global_name", name)
++        inlocs = ast.Compare(ast.Str(name), [ast.In()], [locs])
++        dorepr = self.helper("_should_repr_global_name", value)
+         test = ast.BoolOp(ast.Or(), [inlocs, dorepr])
+-        expr = ast.IfExp(test, self.display(name), ast.Str(name.id))
+-        return name, self.explanation_param(expr)
++        return ast.IfExp(test, self.display(value), ast.Str(name))
+ 
+     def visit_BoolOp(self, boolop):
+         res_var = self.variable()
+@@ -964,6 +1005,92 @@ warn_explicit(
+         res = self.assign(ast.BinOp(left_expr, binop.op, right_expr))
+         return res, explanation
+ 
++    def visit_Call(self, call):
++        if (
++            isinstance(call.func, ast.Name)
++            and call.func.id in _QUANTIFIERS
++            and len(call.args) == 1
++            and isinstance(call.args[0], (ast.GeneratorExp, ast.ListComp))
++            and not call.keywords
++            and not getattr(call, "starargs", None)
++            and not getattr(call, "kwargs", None)
++        ):
++            comp = call.args[0]
++            # Keep async comprehensions and expressions sensitive to the
++            # comprehension's exact shape on the ordinary rewriting path.
++            if not any(
++                getattr(node, "is_async", False)
++                or type(node).__name__ in ("NamedExpr", "Await", "Yield", "YieldFrom")
++                or (
++                    isinstance(node, ast.Name)
++                    and node.id in ("locals", "vars", "dir", "eval", "exec")
++                )
++                for node in ast.walk(comp)
++            ):
++                return self._visit_quantifier(call, comp)
++        return self._visit_call(call)
++
++    def _visit_quantifier(self, call, comp):
++        explain = self.variable()
++        rewriter = _QuantifierPredicateRewriter(self.variable_counter, comp)
++        instrumented, formatter = rewriter.rewrite(comp, explain)
++        if len(instrumented.generators) >= 20 and sys.version_info < (3, 8):
++            # Older Python versions limit the number of nested loop blocks.
++            return self._visit_call(call)
++        if sys.version_info[0] < 3 and isinstance(comp, ast.ListComp):
++            # Python 2 list comprehensions bind their targets in this scope.
++            self.variables.extend(rewriter.variables)
++
++        name = call.func
++        func = self.assign(name)
++        builtin = self.assign(
++            self.helper("_is_builtin_quantifier", ast.Str(name.id), func)
++        )
++        result, last, argument = (self.variable() for _ in range(3))
++
++        # Resolve the callable before evaluating the argument, and leave the
++        # original comprehension untouched if all/any has been shadowed.
++        res = ast.Name(result, ast.Load())
++        arg = ast.Name(argument, ast.Load())
++        invoke = ast.Assign(
++            [
++                ast.Tuple(
++                    [ast.Name(result, ast.Store()), ast.Name(last, ast.Store())],
++                    ast.Store(),
++                )
++            ],
++            self.helper("_call_quantifier", func, instrumented),
++        )
++        fallback = [
++            ast.Assign([ast.Name(argument, ast.Store())], comp),
++            ast.Assign([ast.Name(result, ast.Store())], ast_Call(func, [arg], [])),
++        ]
++        self.statements.append(ast.If(builtin, [invoke], fallback))
++
++        self.on_failure.append(ast.If(builtin, [formatter], []))
++        description = ast.IfExp(
++            builtin,
++            self.helper(
++                "_format_quantifier",
++                ast.Str(name.id),
++                ast.Name(last, ast.Load()),
++                ast.Name(explain, ast.Load()),
++                ast.Tuple([ast.Str(target) for target in rewriter.targets], ast.Load()),
++            ),
++            ast.BinOp(
++                ast.Str("%s(%s)"),
++                ast.Mod(),
++                ast.Tuple(
++                    [self._explain_name(name.id, func), self.display(arg)], ast.Load()
++                ),
++            ),
++        )
++        return self._explain_call(res, self.explanation_param(description))
++
++    def _explain_call(self, res, expl):
++        res_expl = self.explanation_param(self.display(res))
++        return res, "%s\n{%s = %s\n}" % (res_expl, res_expl, expl)
++
+     def visit_Call_35(self, call):
+         """
+         visit `ast.Call` nodes on Python3.5 and after
+@@ -986,10 +1113,7 @@ warn_explicit(
+ 
+         expl = "%s(%s)" % (func_expl, ", ".join(arg_expls))
+         new_call = ast.Call(new_func, new_args, new_kwargs)
+-        res = self.assign(new_call)
+-        res_expl = self.explanation_param(self.display(res))
+-        outer_expl = "%s\n{%s = %s\n}" % (res_expl, res_expl, expl)
+-        return res, outer_expl
++        return self._explain_call(self.assign(new_call), expl)
+ 
+     def visit_Starred(self, starred):
+         # From Python 3.5, a Starred node can appear in a function call
+@@ -1022,18 +1146,13 @@ warn_explicit(
+             arg_expls.append("**" + expl)
+         expl = "%s(%s)" % (func_expl, ", ".join(arg_expls))
+         new_call = ast.Call(new_func, new_args, new_kwargs, new_star, new_kwarg)
+-        res = self.assign(new_call)
+-        res_expl = self.explanation_param(self.display(res))
+-        outer_expl = "%s\n{%s = %s\n}" % (res_expl, res_expl, expl)
+-        return res, outer_expl
++        return self._explain_call(self.assign(new_call), expl)
+ 
+-    # ast.Call signature changed on 3.5,
+-    # conditionally change  which methods is named
+-    # visit_Call depending on Python version
++    # ast.Call signature changed on 3.5.
+     if sys.version_info >= (3, 5):
+-        visit_Call = visit_Call_35
++        _visit_call = visit_Call_35
+     else:
+-        visit_Call = visit_Call_legacy
++        _visit_call = visit_Call_legacy
+ 
+     def visit_Attribute(self, attr):
+         if not isinstance(attr.ctx, ast.Load):
+@@ -1082,3 +1201,100 @@ warn_explicit(
+         else:
+             res = load_names[0]
+         return res, self.explanation_param(self.pop_format_context(expl_call))
++
++
++class _QuantifierPredicateRewriter(AssertionRewriter):
++    """Keep predicate evaluation in its comprehension's scope."""
++
++    def __init__(self, counter, comp):
++        self.variable_counter = counter
++        self.variables = []
++        self.statements = []
++        self.on_failure = []
++        self.stack = []
++        self.targets = sorted(
++            {
++                node.id
++                for gen in comp.generators
++                for node in ast.walk(gen.target)
++                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
++            }
++        )
++        self.push_format_context()
++
++    def rewrite(self, comp, name):
++        value, explanation = self.visit(comp.elt)
++        message = self.pop_format_context(ast.Str(explanation))
++
++        # Each singleton clause binds a temporary without moving user code
++        # out of the real comprehension (or re-evaluating it on failure).
++        generators = list(comp.generators)
++        for stmt in self.statements:
++            clause = ast.comprehension(
++                stmt.targets[0], ast.Tuple([stmt.value], ast.Load()), []
++            )
++            if sys.version_info >= (3, 6):
++                clause.is_async = 0
++            generators.append(clause)
++
++        snapshot = ast.Tuple(
++            [ast.Name(var, ast.Load()) for var in self.variables], ast.Load()
++        )
++        bindings = ast.Tuple(
++            [ast.Name(var, ast.Load()) for var in self.targets], ast.Load()
++        )
++        instrumented = type(comp)(
++            ast.Tuple([value, snapshot, bindings], ast.Load()), generators
++        )
++
++        if sys.version_info[0] >= 3:
++            arguments = ast.arguments(
++                posonlyargs=[],
++                args=[ast.arg(arg="snapshot", annotation=None)],
++                vararg=None,
++                kwonlyargs=[],
++                kw_defaults=[],
++                kwarg=None,
++                defaults=[],
++            )
++        else:
++            arguments = ast.arguments(
++                [ast.Name("snapshot", ast.Param())], None, None, []
++            )
++        unpack = ast.Tuple(
++            [ast.Name(var, ast.Store()) for var in self.variables], ast.Store()
++        )
++        body = [ast.Assign([unpack], ast.Name("snapshot", ast.Load()))]
++        body.extend(self.on_failure)
++        body.append(ast.Return(message))
++        formatter = ast.FunctionDef(
++            name=name, args=arguments, body=body, decorator_list=[], returns=None
++        )
++        return instrumented, formatter
++
++    def visit_Name(self, name):
++        value = self.assign(name)
++        expr = self.display(value)
++        if name.id not in self.targets:
++            test = self.helper("_should_repr_global_name", value)
++            expr = ast.IfExp(test, expr, ast.Str(name.id))
++        return value, self.explanation_param(expr)
++
++    # Keep Python's own short-circuiting of boolean operations and chained
++    # comparisons. The snapshot still includes the result and loop bindings.
++    visit_BoolOp = AssertionRewriter.generic_visit
++
++    def visit_Compare(self, comp):
++        if len(comp.ops) > 1:
++            return self.generic_visit(comp)
++        return super(_QuantifierPredicateRewriter, self).visit_Compare(comp)
++
++    def visit_Call(self, call):
++        if (
++            getattr(call, "starargs", None)
++            or getattr(call, "kwargs", None)
++            or any(isinstance(arg, getattr(ast, "Starred", ())) for arg in call.args)
++            or any(keyword.arg is None for keyword in call.keywords)
++        ):
++            return self.generic_visit(call)
++        return self._visit_call(call)

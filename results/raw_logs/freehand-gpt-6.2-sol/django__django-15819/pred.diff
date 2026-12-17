@@ -1,0 +1,29 @@
+diff --git a/django/core/management/commands/inspectdb.py b/django/core/management/commands/inspectdb.py
+index f33bcbdccf..88363df17c 100755
+--- a/django/core/management/commands/inspectdb.py
++++ b/django/core/management/commands/inspectdb.py
+@@ -129,8 +129,10 @@ class Command(BaseCommand):
+ 
+                 yield ""
+                 yield ""
+-                yield "class %s(models.Model):" % table2model(table_name)
+-                known_models.append(table2model(table_name))
++                model_name = table2model(table_name)
++                yield "class %s(models.Model):" % model_name
++                known_models.append(model_name)
++                used_relations = set()
+                 used_column_names = []  # Holds column names used in the table so far
+                 column_to_field_name = {}  # Maps column names to names of model fields
+                 for row in table_description:
+@@ -186,6 +188,11 @@ class Command(BaseCommand):
+                             field_type = "%s(%s" % (rel_type, rel_to)
+                         else:
+                             field_type = "%s('%s'" % (rel_type, rel_to)
++                        if ref_db_table in used_relations:
++                            extra_params["related_name"] = (
++                                f"{model_name.lower()}_{att_name}_set"
++                            )
++                        used_relations.add(ref_db_table)
+                     else:
+                         # Calling `get_field_type` to get the field type string and any
+                         # additional parameters and notes.

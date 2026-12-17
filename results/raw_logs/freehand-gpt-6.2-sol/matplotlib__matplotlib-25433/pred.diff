@@ -1,0 +1,12 @@
+diff --git a/lib/matplotlib/figure.py b/lib/matplotlib/figure.py
+index d2568fddbf..cc02686699 100755
+--- a/lib/matplotlib/figure.py
++++ b/lib/matplotlib/figure.py
+@@ -928,6 +928,7 @@ default: %(va)s
+             return None
+ 
+         self._axstack.remove(ax)
++        self.figure.canvas.release_mouse(ax)
+         self._axobservers.process("_axes_change_event", self)
+         self.stale = True
+         self._localaxes.remove(ax)

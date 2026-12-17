@@ -1,0 +1,114 @@
+{
+  "freehand": "0.1.5",
+  "codex_cli": "0.177.4",
+  "swebench": "5.0.2",
+  "docker_version": "29.9.3",
+  "host_machine": "arm64",
+  "docker_memory_bytes": 8319438848,
+  "tasks": [
+    {
+      "instance": "matplotlib__matplotlib-25433",
+      "base_image": "swebench/sweb.eval.x86_64.matplotlib_1776_matplotlib-25433:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.matplotlib_1776_matplotlib-25433@sha256:5feb21fe4c80bd1045f6a0605abde486bd54fc041976fe05123ba2e19da97dcd"
+      ],
+      "agent_image": "fh-matplotlib_1776_matplotlib-25433:latest",
+      "agent_image_id": "sha256:ac73fc2fc64f8ed5d4f894926f12ee3714dcbdeb0581f1c3cd57a265f013a8f7"
+    },
+    {
+      "instance": "django__django-15819",
+      "base_image": "swebench/sweb.eval.x86_64.django_1776_django-15819:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.django_1776_django-15819@sha256:0aaa6f14f9f5c42778366d83b85b1736641ef32c26c1d132ec3d848f6233891c"
+      ],
+      "agent_image": "fh-django_1776_django-15819:latest",
+      "agent_image_id": "sha256:cf5416aecbb531b85a4d0acd39958fed793726138c520ef92796c8a048a49519"
+    },
+    {
+      "instance": "sympy__sympy-16792",
+      "base_image": "swebench/sweb.eval.x86_64.sympy_1776_sympy-16792:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.sympy_1776_sympy-16792@sha256:2cb71c3fea9be968b204a39cb1af5d178f32af3cf916b0383f51c65f9c3181ab"
+      ],
+      "agent_image": "fh-sympy_1776_sympy-16792:latest",
+      "agent_image_id": "sha256:fd83ad88857266910ba9eeded4b632f8c9cea79f13cdc6321c3370a76672822a"
+    },
+    {
+      "instance": "sphinx-doc__sphinx-10325",
+      "base_image": "swebench/sweb.eval.x86_64.sphinx-doc_1776_sphinx-10325:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.sphinx-doc_1776_sphinx-10325@sha256:32e0fe0fa8f3c0b48fc50cee82b94da766d5f876b94a4468143c06628fdd77c7"
+      ],
+      "agent_image": "fh-sphinx-doc_1776_sphinx-10325:latest",
+      "agent_image_id": "sha256:87e3028c1646e5c452b94a05a97d9b86bff0aa5273ae5b3ec56fff856b378a49"
+    },
+    {
+      "instance": "sympy__sympy-20590",
+      "base_image": "swebench/sweb.eval.x86_64.sympy_1776_sympy-20590:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.sympy_1776_sympy-20590@sha256:3a282752833ce34730ee0621e22033501c993f45742775ca57f04c9ff27178a0"
+      ],
+      "agent_image": "fh-sympy_1776_sympy-20590:latest",
+      "agent_image_id": "sha256:fde45b99a1411d005a24ebca369ab824d6d852b15f2c450ab8069ec080f72af2"
+    },
+    {
+      "instance": "sympy__sympy-15345",
+      "base_image": "swebench/sweb.eval.x86_64.sympy_1776_sympy-15345:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.sympy_1776_sympy-15345@sha256:49fa46483cdfdc4d806eadfb39f7cb50ef608fb5037ccb6d38687984f3e9fa34"
+      ],
+      "agent_image": "fh-sympy_1776_sympy-15345:latest",
+      "agent_image_id": "sha256:a54c5c59acb39effa19cca32407e67d028857d4855d92c4517fc546b5fb2ef3d"
+    },
+    {
+      "instance": "pytest-dev__pytest-5495",
+      "base_image": "swebench/sweb.eval.x86_64.pytest-dev_1776_pytest-5495:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.pytest-dev_1776_pytest-5495@sha256:86b356cf05ac9a623ba8943849e25ce2d0bcebc506753b1361595e5ad488a9b3"
+      ],
+      "agent_image": "fh-pytest-dev_1776_pytest-5495:latest",
+      "agent_image_id": "sha256:a8cfe98b9389c0309918b596166cb2db03cf2b8d10fee3aaa2e75366423ca1a7"
+    },
+    {
+      "instance": "astropy__astropy-7746",
+      "base_image": "swebench/sweb.eval.x86_64.astropy_1776_astropy-7746:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.astropy_1776_astropy-7746@sha256:8b0a5d3e7a868fb494f1bf1f4d82f7ecca662a5fe9094de4950de921163138fb"
+      ],
+      "agent_image": "fh-astropy_1776_astropy-7746:latest",
+      "agent_image_id": "sha256:56c64dbc3d6791b9661fc05895049319dde0bdae8518c62ed1b5893498f5292e"
+    },
+    {
+      "instance": "django__django-14608",
+      "base_image": "swebench/sweb.eval.x86_64.django_1776_django-14608:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.django_1776_django-14608@sha256:a8978401269f0ef58e8ddc42dae1ad21547a74d94551241c1754627dbc0d79b9"
+      ],
+      "agent_image": "fh-django_1776_django-14608:latest",
+      "agent_image_id": "sha256:6d9c34f4853c50dde4c8e5d09e0158f90d5c8c767168fdb2b27649f7a6a95c12"
+    },
+    {
+      "instance": "pytest-dev__pytest-5103",
+      "base_image": "swebench/sweb.eval.x86_64.pytest-dev_1776_pytest-5103:latest",
+      "base_repo_digests": [
+        "swebench/sweb.eval.x86_64.pytest-dev_1776_pytest-5103@sha256:1648c614485c81d9e08bcf9ec8014fb38cd2f20fad6bea782552d923a35ce714"
+      ],
+      "agent_image": "fh-pytest-dev_1776_pytest-5103:latest",
+      "agent_image_id": "sha256:2fc23fa4324439b99833d831dd0191308846278bd8ef4d9eab3a8272531828cc"
+    }
+  ],
+  "sha256": {
+    "slice.txt": "a55a5accbfdc9133a10fc9a5fab2d885453f44c82bd43e23ceface18feae0a39",
+    "prompt.template.txt": "76845b731eae6348daa2800bc85c18794436ce0e533d3d1b820efcb083bfc80b",
+    "env/freehand-config.json": "31b71a3c8ff90c9f06aecf70da142239be1796bababfea2fef8d12f7ecdd3bf8",
+    "docker/Dockerfile.agent": "ab836bf2a20ad62e130b3d404fe726455dab18ea35935afa7e6bbf165213caa1",
+    "run/inside.sh": "0f5e7481776e6d775e23a4792eb38f6565bc65b2dbeb0cdbe0aaa3daf63352ba",
+    "run/run_cell.sh": "bd9c91d882fad4f33a127b0cef3a5d142331b82314ebde8ab156a623ba37ae27",
+    "run/run_matrix.sh": "0beb5a04689bc5b9b8c4be17d2e8f45e4afc736ccc50e96e81123297b70e2765",
+    "analysis/make_prompts.py": "cddc84c9f39f0e494c1d9be78a9828a267669554b1a909b70184e3be5e9984cd",
+    "analysis/make_preds.py": "4ac390179219ac552ee4603702f9f412ee887dcde7831fdbf91cf39a5ffce7d6",
+    "analysis/parse_runs.py": "6de9e7cd8e48344a466ea1b2e5fc68de86ce805b6fd2a64792a2c093d0944fe8",
+    "analysis/score.sh": "0940155c866ce6721e6a5384ab2bb466a9c7e05879dc0e0d0161a389c16c75a9",
+    "analysis/make_tables.py": "75a3faa8b60298a468e1050b035538a668fb9c428a25820c49b31fbdbef3ca52"
+  }
+}

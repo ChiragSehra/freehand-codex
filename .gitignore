@@ -1,0 +1,8 @@
+.venv/
+.private/
+article/
+out/
+prompts/
+logs/
+*.log
+__pycache__/

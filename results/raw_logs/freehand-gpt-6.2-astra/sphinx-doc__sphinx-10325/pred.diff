@@ -1,0 +1,172 @@
+diff --git a/CHANGES b/CHANGES
+index d0b6bc4f4..da43665fb 100755
+--- a/CHANGES
++++ b/CHANGES
+@@ -55,6 +55,8 @@ Deprecated
+ Features added
+ --------------
+ 
++* autodoc: ``:inherited-members:`` accepts a comma-separated list of base
++  class names whose inherited members should be omitted.
+ * #9075: autodoc: The default value of :confval:`autodoc_typehints_format` is
+   changed to ``'smart'``.  It will suppress the leading module names of
+   typehints (ex. ``io.StringIO`` -> ``StringIO``).
+diff --git a/doc/usage/extensions/autodoc.rst b/doc/usage/extensions/autodoc.rst
+index e3d551dd4..9ef2a3aa5 100755
+--- a/doc/usage/extensions/autodoc.rst
++++ b/doc/usage/extensions/autodoc.rst
+@@ -252,14 +252,17 @@ inserting them into the page source under a suitable :rst:dir:`py:module`,
+      This can be combined with ``undoc-members`` to document *all* available
+      members of the class or module.
+ 
+-     It can take an ancestor class not to document inherited members from it.
+-     By default, members of ``object`` class are not documented.  To show them
+-     all, give ``None`` to the option.
++     To omit members inherited from particular base classes, give their names
++     as a comma-separated list.  For example, to omit members inherited from
++     ``list``, ``set``, or ``tuple`` throughout a module::
+ 
+-     For example; If your class ``Foo`` is derived from ``list`` class and
+-     you don't want to document ``list.__len__()``, you should specify a
+-     option ``:inherited-members: list`` to avoid special members of list
+-     class.
++        .. automodule:: mymodule
++           :members:
++           :inherited-members: list, set, tuple
++
++     Members defined by ancestors of the named bases are also omitted, unless
++     overridden.  By default, members of ``object`` are not documented.  To
++     show them all, give ``None`` to the option.
+ 
+      Another example; If your class Foo has ``__str__`` special method and
+      autodoc directive has both ``inherited-members`` and ``special-members``,
+@@ -275,6 +278,10 @@ inserting them into the page source under a suitable :rst:dir:`py:module`,
+ 
+         It takes an ancestor class name as an argument.
+ 
++     .. versionchanged:: 5.0
++
++        It accepts multiple ancestor class names.
++
+    * It's possible to override the signature for explicitly documented callable
+      objects (functions, methods, classes) with the regular syntax that will
+      override the signature gained from introspection::
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 62631f7ff..b24e06e81 100755
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -109,12 +109,14 @@ def exclude_members_option(arg: Any) -> Union[object, Set[str]]:
+     return {x.strip() for x in arg.split(',') if x.strip()}
+ 
+ 
+-def inherited_members_option(arg: Any) -> Union[object, Set[str]]:
+-    """Used to convert the :members: option to auto directives."""
++def inherited_members_option(arg: Any) -> Set[str]:
++    """Used to convert the :inherited-members: option to auto directives."""
+     if arg in (None, True):
+-        return 'object'
++        return {'object'}
++    elif arg is False:
++        return set()
+     else:
+-        return arg
++        return {x.strip() for x in arg.split(',') if x.strip()}
+ 
+ 
+ def member_order_option(arg: Any) -> Optional[str]:
+@@ -679,18 +681,21 @@ class Documenter:
+         The user can override the skipping decision by connecting to the
+         ``autodoc-skip-member`` event.
+         """
++        # Exclude each named base and its ancestors, but not unrelated bases
++        # that happen to follow it in the method resolution order.
++        filtered_mros = []
++        if inspect.isclass(self.object) and self.options.inherited_members:
++            for base in self.object.__mro__[1:]:
++                if base.__name__ in self.options.inherited_members:
++                    filtered_mros.append(base.__mro__)
++
+         def is_filtered_inherited_member(name: str, obj: Any) -> bool:
+-            if inspect.isclass(self.object):
++            if filtered_mros:
+                 for cls in self.object.__mro__:
+-                    if cls.__name__ == self.options.inherited_members and cls != self.object:
+-                        # given member is a member of specified *super class*
+-                        return True
+-                    elif name in cls.__dict__:
+-                        return False
+-                    elif name in self.get_attr(cls, '__annotations__', {}):
+-                        return False
+-                    elif isinstance(obj, ObjectMember) and obj.class_ is cls:
+-                        return False
++                    if (name in cls.__dict__ or
++                            name in inspect.get_class_annotations(cls) or
++                            isinstance(obj, ObjectMember) and obj.class_ is cls):
++                        return any(cls in mro for mro in filtered_mros)
+ 
+             return False
+ 
+diff --git a/sphinx/ext/autodoc/directive.py b/sphinx/ext/autodoc/directive.py
+index 2eb25536d..3380bc96d 100755
+--- a/sphinx/ext/autodoc/directive.py
++++ b/sphinx/ext/autodoc/directive.py
+@@ -25,7 +25,7 @@ AUTODOC_DEFAULT_OPTIONS = ['members', 'undoc-members', 'inherited-members',
+                            'imported-members', 'class-doc-from', 'no-value']
+ 
+ AUTODOC_EXTENDABLE_OPTIONS = ['members', 'private-members', 'special-members',
+-                              'exclude-members']
++                              'exclude-members', 'inherited-members']
+ 
+ 
+ class DummyOptionSpec(dict):
+diff --git a/sphinx/ext/autodoc/importer.py b/sphinx/ext/autodoc/importer.py
+index 9d5902d2f..c613cadf7 100755
+--- a/sphinx/ext/autodoc/importer.py
++++ b/sphinx/ext/autodoc/importer.py
+@@ -9,8 +9,8 @@ from sphinx.deprecation import RemovedInSphinx50Warning
+ from sphinx.ext.autodoc.mock import ismock, undecorate
+ from sphinx.pycode import ModuleAnalyzer, PycodeError
+ from sphinx.util import logging
+-from sphinx.util.inspect import (getannotations, getmro, getslots, isclass, isenumclass,
+-                                 safe_getattr)
++from sphinx.util.inspect import (get_class_annotations, getannotations, getmro, getslots,
++                                 isclass, isenumclass, safe_getattr)
+ 
+ if False:
+     # For type annotation
+@@ -214,7 +214,7 @@ def get_object_members(subject: Any, objpath: List[str], attrgetter: Callable,
+ 
+     # annotation only member (ex. attr: int)
+     for i, cls in enumerate(getmro(subject)):
+-        for name in getannotations(cls):
++        for name in get_class_annotations(cls):
+             name = unmangle(cls, name)
+             if name and name not in members:
+                 members[name] = Attribute(name, i == 0, INSTANCEATTR)
+@@ -293,7 +293,7 @@ def get_class_members(subject: Any, objpath: List[str], attrgetter: Callable
+                 analyzer = None
+ 
+             # annotation only member (ex. attr: int)
+-            for name in getannotations(cls):
++            for name in get_class_annotations(cls):
+                 name = unmangle(cls, name)
+                 if name and name not in members:
+                     if analyzer and (qualname, name) in analyzer.attr_docs:
+diff --git a/sphinx/util/inspect.py b/sphinx/util/inspect.py
+index cdcf76965..b30c94eae 100755
+--- a/sphinx/util/inspect.py
++++ b/sphinx/util/inspect.py
+@@ -95,6 +95,13 @@ def getannotations(obj: Any) -> Mapping[str, Any]:
+         return {}
+ 
+ 
++def get_class_annotations(cls: Type) -> Mapping[str, Any]:
++    """Get only annotations declared on *cls*, even on Python < 3.10."""
++    if '__annotations__' in cls.__dict__:
++        return getannotations(cls)
++    return {}
++
++
+ def getglobals(obj: Any) -> Mapping[str, Any]:
+     """Get __globals__ from given *obj* safely."""
+     __globals__ = safe_getattr(obj, '__globals__', None)

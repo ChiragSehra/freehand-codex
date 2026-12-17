@@ -1,0 +1,10 @@
+ARG BASE
+FROM node:22-bookworm-slim AS node
+FROM ${BASE}
+COPY --from=node /usr/local/ /opt/node/
+ENV PATH=/opt/node/bin:/opt/uv:/opt/tools/bin:${PATH}
+RUN /opt/node/bin/npm install -g --prefix /opt/node --ignore-scripts @openai/codex@0.177.4
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/opt/uv UV_NO_MODIFY_PATH=1 sh
+RUN UV_TOOL_DIR=/opt/tools UV_TOOL_BIN_DIR=/opt/tools/bin UV_PYTHON_INSTALL_DIR=/opt/pythons \
+    /opt/uv/uv tool install --python 3.12 freehand-ai==0.1.5
+RUN codex --version && freehand --version

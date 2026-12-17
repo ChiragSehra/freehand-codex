@@ -1,0 +1,11 @@
+instance,freehand-gpt-6.2-astra_resolved,freehand-gpt-6.2-astra_usd,freehand-gpt-6.2-astra_rc,codex-gpt-6.2-astra_resolved,codex-gpt-6.2-astra_usd,codex-gpt-6.2-astra_rc,freehand-gpt-6.2-sol_resolved,freehand-gpt-6.2-sol_usd,freehand-gpt-6.2-sol_rc,codex-gpt-6.2-sol_resolved,codex-gpt-6.2-sol_usd,codex-gpt-6.2-sol_rc
+matplotlib__matplotlib-25433,1,0.105194,0,1,0.139984,0,1,0.085188,0,1,0.250694,0
+django__django-15819,1,0.081029,0,1,0.17847,0,1,0.082538,0,1,0.074708,0
+sympy__sympy-16792,1,0.145965,0,1,0.298224,0,1,0.06563,0,1,0.103496,0
+sphinx-doc__sphinx-10325,1,0.452794,0,1,0.51099,0,1,0.221973,0,1,0.381468,0
+sympy__sympy-20590,1,0.063929,0,1,0.084775,0,1,0.022948,0,1,0.076892,0
+sympy__sympy-15345,1,0.085658,0,1,0.103608,0,1,0.025667,0,1,0.04168,0
+pytest-dev__pytest-5495,1,0.130509,0,1,0.186547,0,1,0.085964,0,1,0.183779,0
+astropy__astropy-7746,0,0.12268,0,0,0.174101,0,0,0.060684,0,0,0.078276,0
+django__django-14608,1,0.091049,0,1,0.133601,0,1,0.032544,0,1,0.098459,0
+pytest-dev__pytest-5103,1,1.186172,0,1,1.725913,0,1,0.312249,0,1,0.445891,0

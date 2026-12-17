@@ -1,0 +1,57 @@
+diff --git a/django/forms/formsets.py b/django/forms/formsets.py
+index a89c35599f..1b0d4554e0 100755
+--- a/django/forms/formsets.py
++++ b/django/forms/formsets.py
+@@ -333,7 +333,7 @@ class BaseFormSet:
+         self._non_form_errors.
+         """
+         self._errors = []
+-        self._non_form_errors = self.error_class()
++        self._non_form_errors = self.error_class(error_class='nonform')
+         empty_forms_count = 0
+ 
+         if not self.is_bound:  # Stop further processing.
+@@ -380,7 +380,7 @@ class BaseFormSet:
+             # Give self.clean() a chance to do cross-form validation.
+             self.clean()
+         except ValidationError as e:
+-            self._non_form_errors = self.error_class(e.error_list)
++            self._non_form_errors = self.error_class(e.error_list, error_class='nonform')
+ 
+     def clean(self):
+         """
+diff --git a/docs/releases/4.0.txt b/docs/releases/4.0.txt
+index f0742db7bd..b6dbfadfe5 100755
+--- a/docs/releases/4.0.txt
++++ b/docs/releases/4.0.txt
+@@ -218,6 +218,8 @@ Forms
+   error message. This allows custom error messages to use the ``%(value)s``
+   placeholder.
+ 
++* Formsets now render non-form errors with the additional ``nonform`` CSS class.
++
+ Generic Views
+ ~~~~~~~~~~~~~
+ 
+diff --git a/docs/topics/forms/formsets.txt b/docs/topics/forms/formsets.txt
+index 1f2c7c3fad..cd6ee55d97 100755
+--- a/docs/topics/forms/formsets.txt
++++ b/docs/topics/forms/formsets.txt
+@@ -365,6 +365,17 @@ The formset ``clean`` method is called after all the ``Form.clean`` methods
+ have been called. The errors will be found using the ``non_form_errors()``
+ method on the formset.
+ 
++.. versionchanged:: 4.0
++
++    The error list returned by ``non_form_errors()`` now includes the
++    ``nonform`` CSS class. For example, the error above renders as:
++
++    .. code-block:: html
++
++        <ul class="errorlist nonform">
++            <li>Articles in a set must have distinct titles.</li>
++        </ul>
++
+ Validating the number of forms in a formset
+ ===========================================
+ 

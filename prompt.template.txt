@@ -1,0 +1,7 @@
+You are working in a git checkout of a Python project at /testbed.
+Resolve the following GitHub issue by editing the project's source files.
+Do not edit or add test files. Do not use the network. When you are done, stop and reply with a one-line summary.
+
+<issue>
+(the problem_statement of the instance, unchanged)
+</issue>

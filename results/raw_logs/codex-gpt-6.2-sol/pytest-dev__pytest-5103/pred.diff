@@ -1,0 +1,234 @@
+diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py
+index 2903b899..df12e697 100755
+--- a/src/_pytest/assertion/rewrite.py
++++ b/src/_pytest/assertion/rewrite.py
+@@ -46,6 +46,7 @@ PYC_EXT = ".py" + (__debug__ and "c" or "o")
+ PYC_TAIL = "." + PYTEST_TAG + PYC_EXT
+ 
+ ASCII_IS_DEFAULT_ENCODING = sys.version_info[0] < 3
++_BUILTIN_QUANTIFIERS = {"all": all, "any": any}
+ 
+ if sys.version_info >= (3, 5):
+     ast_Call = ast.Call
+@@ -534,8 +535,29 @@ def _format_boolop(explanations, is_or):
+         return explanation.replace(b"%", b"%%")
+ 
+ 
++def _is_builtin_quantifier(func, name):
++    return func is _BUILTIN_QUANTIFIERS[name]
++
++
++def _check_quantifier(items, is_all):
++    # For all(), keep the first falsy predicate. For a failing any(),
++    # keep the last predicate tested.
++    explain = None
++    for value, explain in items:
++        if (not value) == is_all:
++            return not is_all, explain
++    return is_all, explain
++
++
++def _format_quantified_predicate(explain):
++    return "[]" if explain is None else explain()
++
++
+ def _call_reprcompare(ops, results, expls, each_obj):
+     for i, res, expl in zip(range(len(ops)), results, expls):
++        # The last comparison is selected regardless of its truth value.
++        if i == len(ops) - 1:
++            break
+         try:
+             done = not res
+         except Exception:
+@@ -795,15 +817,18 @@ class AssertionRewriter(ast.NodeVisitor):
+         return the ast.Name instance of the formatted string.
+ 
+         """
++        form = self._format_context(expl_expr)
++        name = "@py_format" + str(next(self.variable_counter))
++        self.on_failure.append(ast.Assign([ast.Name(name, ast.Store())], form))
++        return ast.Name(name, ast.Load())
++
++    def _format_context(self, expl_expr):
+         current = self.stack.pop()
+         if self.stack:
+             self.explanation_specifiers = self.stack[-1]
+         keys = [ast.Str(key) for key in current.keys()]
+         format_dict = ast.Dict(keys, list(current.values()))
+-        form = ast.BinOp(expl_expr, ast.Mod(), format_dict)
+-        name = "@py_format" + str(next(self.variable_counter))
+-        self.on_failure.append(ast.Assign([ast.Name(name, ast.Store())], form))
+-        return ast.Name(name, ast.Load())
++        return ast.BinOp(expl_expr, ast.Mod(), format_dict)
+ 
+     def generic_visit(self, node):
+         """Handle expressions we don't have custom code for."""
+@@ -1027,13 +1052,75 @@ warn_explicit(
+         outer_expl = "%s\n{%s = %s\n}" % (res_expl, res_expl, expl)
+         return res, outer_expl
+ 
+-    # ast.Call signature changed on 3.5,
+-    # conditionally change  which methods is named
+-    # visit_Call depending on Python version
++    # The ast.Call signature changed in Python 3.5.
+     if sys.version_info >= (3, 5):
+-        visit_Call = visit_Call_35
++        visit_call = visit_Call_35
+     else:
+-        visit_Call = visit_Call_legacy
++        visit_call = visit_Call_legacy
++
++    def visit_Call(self, call):
++        if (
++            isinstance(call.func, ast.Name)
++            and call.func.id in ("all", "any")
++            and len(call.args) == 1
++            and isinstance(call.args[0], (ast.GeneratorExp, ast.ListComp))
++            and not call.keywords
++            and not getattr(call, "starargs", None)
++            and not getattr(call, "kwargs", None)
++        ):
++            comp = call.args[0]
++            # Assignment expressions are forbidden in comprehension iterables.
++            if not hasattr(ast, "NamedExpr") or not any(
++                isinstance(node, ast.NamedExpr) for node in ast.walk(comp.elt)
++            ):
++                return self._visit_quantifier(call.func, comp)
++        return self.visit_call(call)
++
++    def _visit_quantifier(self, func, comp):
++        name = func.id
++        func = self.assign(func)
++        is_builtin = self.assign(
++            self.helper("_is_builtin_quantifier", func, ast.Str(name))
++        )
++
++        rewriter = _QuantifiedPredicateRewriter(self.module_path, self.config)
++        items = rewriter.rewrite(comp, self.variable_counter)
++        self.variables.extend(rewriter.variables)
++        result_name = self.variable()
++        explain_name = self.variable()
++        arg_name = self.variable()
++        check = self.helper("_check_quantifier", items, _NameConstant(name == "all"))
++        checked = ast.Tuple(
++            [ast.Name(result_name, ast.Store()), ast.Name(explain_name, ast.Store())],
++            ast.Store(),
++        )
++        arg = ast.Name(arg_name, ast.Load())
++        ordinary = [
++            ast.Assign([ast.Name(arg_name, ast.Store())], comp),
++            ast.Assign([ast.Name(result_name, ast.Store())], ast_Call(func, [arg], [])),
++        ]
++        self.statements.append(
++            ast.If(is_builtin, [ast.Assign([checked], check)], ordinary)
++        )
++
++        result = ast.Name(result_name, ast.Load())
++        result_expl = self.explanation_param(self.display(result))
++        arg_expl = self.explanation_param(
++            ast.IfExp(
++                is_builtin,
++                self.helper(
++                    "_format_quantified_predicate", ast.Name(explain_name, ast.Load())
++                ),
++                self.display(arg),
++            )
++        )
++        explanation = "%s\n{%s = %s(%s)\n}" % (
++            result_expl,
++            result_expl,
++            name,
++            arg_expl,
++        )
++        return result, explanation
+ 
+     def visit_Attribute(self, attr):
+         if not isinstance(attr.ctx, ast.Load):
+@@ -1082,3 +1169,87 @@ warn_explicit(
+         else:
+             res = load_names[0]
+         return res, self.explanation_param(self.pop_format_context(expl_call))
++
++
++class _QuantifiedPredicateRewriter(AssertionRewriter):
++    """Capture a comprehension's predicate values for formatting on failure."""
++
++    def rewrite(self, comp, variable_counter):
++        self.variable_counter = variable_counter
++        self.variables = []
++        self.statements = []
++        self.stack = []
++        self.comp = comp
++        self.push_format_context()
++        result, explanation = self.visit(comp.elt)
++        formatter = ast.parse("lambda: None", mode="eval").body
++        formatter.body = self.pop_format_context(ast.Str(explanation))
++        # Default arguments keep the values from this iteration, even when the
++        # comprehension has continued on to later items before the report.
++        for name in self.variables:
++            if sys.version_info[0] >= 3:
++                arg = ast.arg(name, None)
++            else:
++                arg = ast.Name(name, ast.Param())
++            formatter.args.args.append(arg)
++            formatter.args.defaults.append(ast.Name(name, ast.Load()))
++
++        # Bind intermediate values inside the comprehension's scope. Each
++        # additional clause runs once for each item produced by the user clauses.
++        generators = list(comp.generators)
++        for stmt in self.statements:
++            generators.append(
++                ast.comprehension(
++                    target=stmt.targets[0],
++                    iter=ast.Tuple([stmt.value], ast.Load()),
++                    ifs=[],
++                    is_async=0,
++                )
++            )
++        return type(comp)(ast.Tuple([result, formatter], ast.Load()), generators)
++
++    pop_format_context = AssertionRewriter._format_context
++    visit_Call = AssertionRewriter.visit_call
++
++    def generic_visit(self, node):
++        result, explanation = super(_QuantifiedPredicateRewriter, self).generic_visit(
++            node
++        )
++        if node is not self.comp.elt:
++            return result, explanation
++
++        # Show the iteration's bindings when the predicate is evaluated as a whole.
++        names = {
++            name.id
++            for generator in self.comp.generators
++            for name in ast.walk(generator.target)
++            if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)
++        }
++        bindings = []
++        for name in sorted(names):
++            value = self.assign(ast.Name(name, ast.Load()))
++            value_expl = self.explanation_param(self.display(value))
++            bindings.append("%s=%s" % (name, value_expl))
++        if bindings:
++            explanation += "\n{%s = predicate for %s\n}" % (
++                explanation,
++                ", ".join(bindings),
++            )
++        return result, explanation
++
++    visit_BoolOp = generic_visit
++
++    def visit_Compare(self, comp):
++        # Let Python short-circuit chained comparisons within the predicate.
++        if len(comp.ops) > 1:
++            return self.generic_visit(comp)
++        return super(_QuantifiedPredicateRewriter, self).visit_Compare(comp)
++
++    def visit_Name(self, name):
++        value = self.assign(name)
++        expr = ast.IfExp(
++            self.helper("_should_repr_global_name", value),
++            self.display(value),
++            ast.Str(name.id),
++        )
++        return value, self.explanation_param(expr)

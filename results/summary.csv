@@ -1,0 +1,5 @@
+harness,model,tasks,resolved,api_list_usd,usd_per_solved,median_wall_s,median_bash_calls,input_tokens,cached_tokens,cache_write_tokens,output_tokens,network_flags,test_edit_flags,failed_exits,scorer_errors,infra_failures
+freehand,gpt-6.2-astra,10,9,2.465,0.2739,42.5,5.0,733913,592222,0,27364,0,0,0,0,0
+codex,gpt-6.2-astra,10,9,3.5362,0.3929,53.0,14.0,2293743,2117975,0,32072,0,0,0,0,0
+freehand,gpt-6.2-sol,10,9,0.9954,0.1106,71.0,8.0,1018904,771470,0,42337,0,0,0,0,0
+codex,gpt-6.2-sol,10,9,1.7353,0.1928,94.0,19.5,5159050,4829946,0,59414,0,0,0,0,0

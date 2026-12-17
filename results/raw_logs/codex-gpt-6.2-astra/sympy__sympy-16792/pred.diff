@@ -1,0 +1,68 @@
+diff --git a/sympy/utilities/autowrap.py b/sympy/utilities/autowrap.py
+index bd6afb12d..9f52615e7 100755
+--- a/sympy/utilities/autowrap.py
++++ b/sympy/utilities/autowrap.py
+@@ -429,9 +429,8 @@ def _partition_args(self, args):
+                             isinstance(d, Symbol)]
+                 for (i, d) in sym_dims:
+                     py_inferred[d] = (arg.name, i)
+-        for arg in args:
+-            if arg.name in py_inferred:
+-                py_inferred[arg] = py_inferred.pop(arg.name)
++        py_inferred = {arg: py_inferred[arg.name] for arg in args
++                       if arg.name in py_inferred}
+         # Filter inferred arguments from py_args
+         py_args = [a for a in py_args if a not in py_inferred]
+         return py_returns, py_args, py_locals, py_inferred
+diff --git a/sympy/utilities/codegen.py b/sympy/utilities/codegen.py
+index f0befb2bd..054cf5917 100755
+--- a/sympy/utilities/codegen.py
++++ b/sympy/utilities/codegen.py
+@@ -701,17 +701,15 @@ def routine(self, name, expr, argument_sequence=None, global_vars=None):
+         for array in expressions.atoms(MatrixSymbol) | local_expressions.atoms(MatrixSymbol):
+             array_symbols[array] = array
+ 
+-        for symbol in sorted(symbols, key=str):
+-            if symbol in array_symbols:
+-                dims = []
+-                array = array_symbols[symbol]
+-                for dim in array.shape:
+-                    dims.append((S.Zero, dim - 1))
+-                metadata = {'dimensions': dims}
+-            else:
+-                metadata = {}
++        def input_argument(symbol):
++            array = array_symbols.get(symbol)
++            if array is None:
++                return InputArgument(symbol)
++            dims = [(S.Zero, dim - 1) for dim in array.shape]
++            return InputArgument(symbol, dimensions=dims)
+ 
+-            arg_list.append(InputArgument(symbol, **metadata))
++        for symbol in sorted(symbols, key=str):
++            arg_list.append(input_argument(symbol))
+ 
+         output_args.sort(key=lambda x: str(x.name))
+         arg_list.extend(output_args)
+@@ -721,8 +719,12 @@ def routine(self, name, expr, argument_sequence=None, global_vars=None):
+             new_sequence = []
+             for arg in argument_sequence:
+                 if isinstance(arg, IndexedBase):
++                    if arg.shape is not None:
++                        array_symbols[arg.label] = arg
+                     new_sequence.append(arg.label)
+                 else:
++                    if isinstance(arg, MatrixSymbol):
++                        array_symbols[arg] = arg
+                     new_sequence.append(arg)
+             argument_sequence = new_sequence
+ 
+@@ -739,7 +741,7 @@ def routine(self, name, expr, argument_sequence=None, global_vars=None):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    new_args.append(input_argument(symbol))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_val, local_vars, global_vars)

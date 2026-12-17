@@ -1,0 +1,5 @@
+{
+  "provider": "openai-responses",
+  "reasoning_effort": "high",
+  "shell_environment_policy": {"ignore_default_excludes": false}
+}

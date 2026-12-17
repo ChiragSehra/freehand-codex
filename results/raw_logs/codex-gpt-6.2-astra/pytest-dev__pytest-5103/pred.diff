@@ -1,0 +1,231 @@
+diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py
+index 2903b899..91fc3181 100755
+--- a/src/_pytest/assertion/rewrite.py
++++ b/src/_pytest/assertion/rewrite.py
+@@ -4,6 +4,7 @@ from __future__ import division
+ from __future__ import print_function
+ 
+ import ast
++import copy
+ import errno
+ import imp
+ import itertools
+@@ -534,8 +535,49 @@ def _format_boolop(explanations, is_or):
+         return explanation.replace(b"%", b"%%")
+ 
+ 
++# Keep the identities used by the rewriter even if a test replaces a builtin.
++_all_any_builtins = {"all": all, "any": any}
++
++
++def _record_value(values, value):
++    values.append(value)
++    return value
++
++
++class _AllAny(object):
++    """Track the last item consumed without changing the builtin's truth tests."""
++
++    def __init__(self, name, func):
++        self.name = name
++        self.is_builtin = func is _all_any_builtins[name]
++        self.values = None
++        self.index = None
++
++    def wrap(self, iterable, captured):
++        if self.is_builtin:
++            return self._items(enumerate(iterable), captured)
++        return iterable
++
++    def _items(self, items, captured):
++        for self.index, item in items:
++            if captured:
++                item, self.values = item
++            else:
++                self.values = (item,)
++            yield item
++
++    def explain(self, iterable, item):
++        if not self.is_builtin:
++            return "%s(%s)" % (self.name, _saferepr(iterable))
++        if self.index is None:
++            return "%s(...)\n~the iterable was empty" % self.name
++        return "%s(...)\n~at index %d: %s" % (self.name, self.index, item)
++
++
+ def _call_reprcompare(ops, results, expls, each_obj):
+     for i, res, expl in zip(range(len(ops)), results, expls):
++        if i == len(ops) - 1:
++            break
+         try:
+             done = not res
+         except Exception:
+@@ -1027,13 +1069,59 @@ warn_explicit(
+         outer_expl = "%s\n{%s = %s\n}" % (res_expl, res_expl, expl)
+         return res, outer_expl
+ 
+-    # ast.Call signature changed on 3.5,
+-    # conditionally change  which methods is named
+-    # visit_Call depending on Python version
+     if sys.version_info >= (3, 5):
+-        visit_Call = visit_Call_35
++        visit_regular_call = visit_Call_35
+     else:
+-        visit_Call = visit_Call_legacy
++        visit_regular_call = visit_Call_legacy
++
++    def visit_Call(self, call):
++        if (
++            isinstance(call.func, ast.Name)
++            and call.func.id in _all_any_builtins
++            and len(call.args) == 1
++            and not isinstance(call.args[0], getattr(ast, "Starred", ()))
++            and not call.keywords
++            and not getattr(call, "starargs", None)
++            and not getattr(call, "kwargs", None)
++        ):
++            return self.visit_all_any(call)
++        return self.visit_regular_call(call)
++
++    def visit_all_any(self, call):
++        name = call.func.id
++        func = self.assign(call.func)
++        tracker = self.assign(self.helper("_AllAny", ast.Str(name), func))
++        arg = call.args[0]
++        captured = isinstance(arg, (ast.GeneratorExp, ast.ListComp))
++        if captured:
++            predicate = _IterablePredicate(self.variable_counter)
++            annotated, explanation = predicate.rewrite(arg)
++            # A shadowing callable must receive the original argument.
++            is_builtin = ast.Attribute(tracker, "is_builtin", ast.Load())
++            arg = ast.IfExp(is_builtin, annotated, arg)
++            names = predicate.captured_names
++            details = predicate.on_failure
++        else:
++            item = self.variable()
++            names = [item]
++            explanation = self.display(ast.Name(item, ast.Load()))
++            details = []
++
++        arg = self.assign(arg)
++        wrap = ast.Attribute(tracker, "wrap", ast.Load())
++        iterable = ast_Call(wrap, [arg, _NameConstant(captured)], [])
++        res = self.assign(ast_Call(func, [iterable], []))
++
++        # Format just the selected item's intermediate values, on failure.
++        values = ast.Attribute(tracker, "values", ast.Load())
++        target = ast.Tuple([ast.Name(n, ast.Store()) for n in names], ast.Store())
++        details.insert(0, ast.Assign([target], values))
++        self.on_failure.append(ast.If(values, details, []))
++        item_expl = ast.IfExp(values, explanation, _NameConstant(None))
++        explain = ast.Attribute(tracker, "explain", ast.Load())
++        call_expl = self.explanation_param(ast_Call(explain, [arg, item_expl], []))
++        res_expl = self.explanation_param(self.display(res))
++        return res, "%s\n{%s = %s\n}" % (res_expl, res_expl, call_expl)
+ 
+     def visit_Attribute(self, attr):
+         if not isinstance(attr.ctx, ast.Load):
+@@ -1082,3 +1170,103 @@ warn_explicit(
+         else:
+             res = load_names[0]
+         return res, self.explanation_param(self.pop_format_context(expl_call))
++
++
++class _IterablePredicate(AssertionRewriter):
++    """Build the usual explanation from values saved inside a comprehension.
++
++    Use the regular visitors to generate the failure path. In place of their
++    assignment statements, record the corresponding values as Python evaluates
++    the original element expression in its comprehension scope.
++    """
++
++    def __init__(self, variable_counter):
++        self.variable_counter = variable_counter
++        self.variables = []
++        self.statements = []
++        self.on_failure = []
++        self.stack = []
++        self.push_format_context()
++        self.captured_names = []
++        self.nodes = set()
++
++    def visit(self, node):
++        result, explanation = super(_IterablePredicate, self).visit(node)
++        self.nodes.add(node)
++        self.captured_names.append(result.id)
++        return result, explanation
++
++    def visit_Name(self, node):
++        result = self.assign(node)
++        display = ast.IfExp(
++            self.helper("_should_repr_global_name", result),
++            self.display(result),
++            ast.Str(node.id),
++        )
++        return result, self.explanation_param(display)
++
++    def visit_Call(self, node):
++        # Keep argument unpacking in its native evaluation order.
++        if (
++            any(isinstance(arg, getattr(ast, "Starred", ())) for arg in node.args)
++            or any(kw.arg is None for kw in node.keywords)
++            or getattr(node, "starargs", None)
++            or getattr(node, "kwargs", None)
++        ):
++            return self.generic_visit(node)
++        return self.visit_regular_call(node)
++
++    def visit_Compare(self, node):
++        if len(node.ops) > 1:
++            return self.generic_visit(node)
++        return super(_IterablePredicate, self).visit_Compare(node)
++
++    # Only unconditional operands can be unpacked later as a fixed tuple.
++    visit_BoolOp = AssertionRewriter.generic_visit
++
++    def rewrite(self, arg):
++        comp = type(arg)(copy.deepcopy(arg.elt), list(arg.generators))
++        _, template = self.visit(comp.elt)
++        values = ast.Name(self.variable(), ast.Load())
++        saved = values
++        # For opaque predicates (e.g. a short-circuiting expression), show
++        # the loop bindings alongside the result.
++        if len(self.nodes) == 1 and not isinstance(comp.elt, ast.Name):
++            bindings = sorted(
++                {
++                    node.id
++                    for clause in comp.generators
++                    for node in ast.walk(clause.target)
++                    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
++                }
++            )
++            if bindings:
++                bound = ast.Dict(
++                    [ast.Str(n) for n in bindings],
++                    [ast.Name(n, ast.Load()) for n in bindings],
++                )
++                result, binding_expl = self.generic_visit(bound)
++                self.captured_names.append(result.id)
++                template += " for " + binding_expl
++                saved = ast.BinOp(values, ast.Add(), ast.List([bound], ast.Load()))
++        explanation = self.pop_format_context(ast.Str(template))
++        nodes = self.nodes
++        helper = self.helper
++
++        class Capture(ast.NodeTransformer):
++            def visit(self, node):
++                if node in nodes:
++                    return helper("_record_value", values, self.generic_visit(node))
++                return super(Capture, self).visit(node)
++
++        # Each item owns its intermediate values, including in an eager list.
++        binding = ast.comprehension(
++            target=ast.Name(values.id, ast.Store()),
++            iter=ast.Tuple([ast.List([], ast.Load())], ast.Load()),
++            ifs=[],
++        )
++        if "is_async" in binding._fields:
++            binding.is_async = 0
++        comp.generators.append(binding)
++        comp.elt = ast.Tuple([Capture().visit(comp.elt), saved], ast.Load())
++        return comp, explanation

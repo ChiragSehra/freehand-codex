@@ -1,0 +1,62 @@
+diff --git a/astropy/wcs/wcs.py b/astropy/wcs/wcs.py
+index d3a06f2b3..861aa3e61 100755
+--- a/astropy/wcs/wcs.py
++++ b/astropy/wcs/wcs.py
+@@ -1211,25 +1211,6 @@ reduce these to 2 dimensions using the naxis kwarg.
+         or a single Nx2 array.
+         """
+ 
+-        def _return_list_of_arrays(axes, origin):
+-            try:
+-                axes = np.broadcast_arrays(*axes)
+-            except ValueError:
+-                raise ValueError(
+-                    "Coordinate arrays are not broadcastable to each other")
+-
+-            xy = np.hstack([x.reshape((x.size, 1)) for x in axes])
+-
+-            if ra_dec_order and sky == 'input':
+-                xy = self._denormalize_sky(xy)
+-            output = func(xy, origin)
+-            if ra_dec_order and sky == 'output':
+-                output = self._normalize_sky(output)
+-                return (output[:, 0].reshape(axes[0].shape),
+-                        output[:, 1].reshape(axes[0].shape))
+-            return [output[:, i].reshape(axes[0].shape)
+-                    for i in range(output.shape[1])]
+-
+         def _return_single_array(xy, origin):
+             if xy.shape[-1] != self.naxis:
+                 raise ValueError(
+@@ -1237,11 +1218,30 @@ reduce these to 2 dimensions using the naxis kwarg.
+                     "of shape (N, {0})".format(self.naxis))
+             if ra_dec_order and sky == 'input':
+                 xy = self._denormalize_sky(xy)
+-            result = func(xy, origin)
++            # WCSLIB cannot transform a table with no coordinates.
++            if xy.size == 0:
++                result = np.empty_like(xy, dtype=float)
++            else:
++                result = func(xy, origin)
+             if ra_dec_order and sky == 'output':
+                 result = self._normalize_sky(result)
+             return result
+ 
++        def _return_list_of_arrays(axes, origin):
++            try:
++                axes = np.broadcast_arrays(*axes)
++            except ValueError:
++                raise ValueError(
++                    "Coordinate arrays are not broadcastable to each other")
++
++            xy = np.hstack([x.reshape((x.size, 1)) for x in axes])
++            output = _return_single_array(xy, origin)
++            arrays = [output[:, i].reshape(axes[0].shape)
++                      for i in range(output.shape[1])]
++            if ra_dec_order and sky == 'output':
++                return tuple(arrays)
++            return arrays
++
+         if len(args) == 2:
+             try:
+                 xy, origin = args

@@ -1,0 +1,27 @@
+diff --git a/src/_pytest/assertion/util.py b/src/_pytest/assertion/util.py
+index 762e5761d..afcce8cca 100755
+--- a/src/_pytest/assertion/util.py
++++ b/src/_pytest/assertion/util.py
+@@ -255,14 +255,21 @@ def _compare_eq_iterable(left, right, verbose=0):
+ 
+ def _compare_eq_sequence(left, right, verbose=0):
+     explanation = []
++    comparing_bytes = isinstance(left, bytes) and isinstance(right, bytes)
+     len_left = len(left)
+     len_right = len(right)
+     for i in range(min(len_left, len_right)):
+         if left[i] != right[i]:
++            # Slicing bytes preserves the byte literal instead of showing its ordinal.
++            index = slice(i, i + 1) if comparing_bytes else i
+             explanation += [
+-                "At index {} diff: {!r} != {!r}".format(i, left[i], right[i])
++                "At index {} diff: {!r} != {!r}".format(i, left[index], right[index])
+             ]
+             break
++    if comparing_bytes:
++        # The byte string diff already shows any extra bytes.
++        return explanation
++
+     len_diff = len_left - len_right
+ 
+     if len_diff:

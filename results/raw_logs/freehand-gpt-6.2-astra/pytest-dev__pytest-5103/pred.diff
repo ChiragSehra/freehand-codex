@@ -1,0 +1,206 @@
+diff --git a/src/_pytest/assertion/rewrite.py b/src/_pytest/assertion/rewrite.py
+index 2903b899..e4592f04 100755
+--- a/src/_pytest/assertion/rewrite.py
++++ b/src/_pytest/assertion/rewrite.py
+@@ -536,6 +536,10 @@ def _format_boolop(explanations, is_or):
+ 
+ def _call_reprcompare(ops, results, expls, each_obj):
+     for i, res, expl in zip(range(len(ops)), results, expls):
++        if i == len(ops) - 1:
++            # No later comparison to select. In particular, don't truth-test
++            # a single comparison again just to explain it.
++            break
+         try:
+             done = not res
+         except Exception:
+@@ -549,6 +553,26 @@ def _call_reprcompare(ops, results, expls, each_obj):
+     return expl
+ 
+ 
++# Keep the original functions: a test may bind either name to another callable.
++_all = all
++_any = any
++
++
++def _capture(values, index, value):
++    values[index] = value
++    return value
++
++
++class _IterableContext(object):
++    """Pass values to all/any, keeping the intermediates for the last one used."""
++
++    last = None
++
++    def values(self, items):
++        for value, self.last in items:
++            yield value
++
++
+ unary_map = {ast.Not: "not %s", ast.Invert: "~%s", ast.USub: "-%s", ast.UAdd: "+%s"}
+ 
+ binop_map = {
+@@ -1027,13 +1051,63 @@ warn_explicit(
+         outer_expl = "%s\n{%s = %s\n}" % (res_expl, res_expl, expl)
+         return res, outer_expl
+ 
+-    # ast.Call signature changed on 3.5,
+-    # conditionally change  which methods is named
+-    # visit_Call depending on Python version
+     if sys.version_info >= (3, 5):
+-        visit_Call = visit_Call_35
++        _visit_call = visit_Call_35
+     else:
+-        visit_Call = visit_Call_legacy
++        _visit_call = visit_Call_legacy
++
++    def visit_Call(self, call):
++        if (
++            isinstance(call.func, ast.Name)
++            and call.func.id in ("all", "any")
++            and len(call.args) == 1
++            and isinstance(call.args[0], (ast.GeneratorExp, ast.ListComp))
++            and not call.keywords
++            and not getattr(call, "starargs", None)
++            and not getattr(call, "kwargs", None)
++        ):
++            return self.visit_iterable_call(call)
++        return self._visit_call(call)
++
++    def visit_iterable_call(self, call):
++        comp = call.args[0]
++        func = self.assign(call.func)
++        builtin = ast.Attribute(
++            ast.Name("@pytest_ar", ast.Load()), "_" + call.func.id, ast.Load()
++        )
++        is_builtin = self.assign(ast.Compare(func, [ast.Is()], [builtin]))
++
++        # Keep the comprehension's own scope, filters and iteration order. Only
++        # its element is instrumented, and only when the callee is the builtin.
++        element = _ComprehensionRewriter(self.variable_counter)
++        items, explanation = element.rewrite(comp)
++        context = self.assign(self.helper("_IterableContext"))
++        values = ast_Call(ast.Attribute(context, "values", ast.Load()), [items], [])
++        arg = self.assign(ast.IfExp(is_builtin, values, comp))
++        result = self.assign(ast_Call(func, [arg], []))
++        data = ast.Attribute(context, "last", ast.Load())
++        has_data = ast.Compare(data, [ast.IsNot()], [_NameConstant(None)])
++        names = [ast.Name(name, ast.Store()) for name in element.variables]
++        unpack = ast.Assign([ast.Tuple(names, ast.Store())], data)
++        self.on_failure.append(ast.If(has_data, [unpack] + element.on_failure, []))
++        detail = ast.BinOp(
++            ast.Str("\n~last evaluated element: "), ast.Add(), explanation
++        )
++        detail_expl = self.explanation_param(ast.IfExp(has_data, detail, ast.Str("")))
++        # Empty comprehensions have no witness. A shadowed name gets the
++        # ordinary argument representation instead.
++        items_repr = ast.IfExp(has_data, ast.Str("..."), ast.Str("[]"))
++        arg_expl = self.explanation_param(
++            ast.IfExp(is_builtin, items_repr, self.display(arg))
++        )
++        res_expl = self.explanation_param(self.display(result))
++        return result, "%s\n{%s = %s(%s)%s\n}" % (
++            res_expl,
++            res_expl,
++            call.func.id,
++            arg_expl,
++            detail_expl,
++        )
+ 
+     def visit_Attribute(self, attr):
+         if not isinstance(attr.ctx, ast.Load):
+@@ -1082,3 +1156,94 @@ warn_explicit(
+         else:
+             res = load_names[0]
+         return res, self.explanation_param(self.pop_format_context(expl_call))
++
++
++class _ComprehensionRewriter(AssertionRewriter):
++    """Save the predicate's intermediates in the comprehension, not the caller."""
++
++    def __init__(self, counter):
++        self.variable_counter = counter
++        self.variables = []
++        self.statements = []
++        self.on_failure = []
++        self.stack = []
++        self.push_format_context()
++
++    def rewrite(self, comp):
++        value, expl = self.visit(comp.elt)
++        # Turn the visitor's straight-line assignments back into a single
++        # expression, recording each intermediate at its point of evaluation.
++        # For example, f(x) becomes save(2, save(0, f)(save(1, x))).
++        record = "@py_record" + str(next(self.variable_counter))
++        data = ast.Name(record, ast.Load())
++        bindings = {}
++        indices = {name: i for i, name in enumerate(self.variables)}
++        for assignment in self.statements:
++            name = assignment.targets[0].id
++            index = indices[name]
++            bindings[name] = self.helper(
++                "_capture", data, ast.Num(index), assignment.value
++            )
++        value = _InlineAssignments(bindings).visit(value)
++        # A fresh record per element is needed for eager list comprehensions:
++        # all predicates run before the first truth test.
++        slots = [_NameConstant(None)] * len(bindings)
++        # Opaque predicates (e.g. a conditional expression) have no inner
++        # explanation. Still identify the inputs to that iteration.
++        if len(bindings) == 1 and not isinstance(comp.elt, ast.Name):
++            seen = set()
++            inputs = []
++            for generator in comp.generators:
++                for node in ast.walk(generator.target):
++                    if (
++                        isinstance(node, ast.Name)
++                        and isinstance(node.ctx, ast.Store)
++                        and node.id not in seen
++                    ):
++                        seen.add(node.id)
++                        slots.append(ast.Name(node.id, ast.Load()))
++                        saved = ast.Name(self.variable(), ast.Load())
++                        param = self.explanation_param(self.display(saved))
++                        inputs.append(node.id + " = " + param)
++            if inputs:
++                expl += " (" + ", ".join(inputs) + ")"
++        explanation = self.pop_format_context(ast.Str(expl))
++        clause = ast.comprehension(
++            target=ast.Name(record, ast.Store()),
++            iter=ast.Tuple([ast.List(slots, ast.Load())], ast.Load()),
++            ifs=[],
++        )
++        if "is_async" in clause._fields:
++            clause.is_async = 0
++        pair = ast.Tuple([value, data], ast.Load())
++        return type(comp)(pair, comp.generators + [clause]), explanation
++
++    def visit_Name(self, name):
++        # The loop variable won't be in scope when the assertion is formatted.
++        value = self.assign(name)
++        display = ast.IfExp(
++            self.helper("_should_repr_global_name", value),
++            self.display(value),
++            ast.Str(name.id),
++        )
++        return value, self.explanation_param(display)
++
++    # Keep short-circuiting expressions intact; only straight-line predicate
++    # evaluations can be inlined into the comprehension.
++    visit_BoolOp = AssertionRewriter.generic_visit
++    visit_Call = AssertionRewriter._visit_call
++
++    def visit_Compare(self, comp):
++        if len(comp.ops) != 1:
++            return self.generic_visit(comp)
++        return super(_ComprehensionRewriter, self).visit_Compare(comp)
++
++
++class _InlineAssignments(ast.NodeTransformer):
++    def __init__(self, bindings):
++        self.bindings = bindings
++
++    def visit_Name(self, node):
++        if node.id in self.bindings:
++            return self.visit(self.bindings[node.id])
++        return node
